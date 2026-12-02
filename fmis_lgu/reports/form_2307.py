@@ -89,7 +89,12 @@ class Form2307(models.TransientModel):
         return os.path.join(os.path.dirname(os.path.dirname(__file__)), 'assets', 'form_2307.pdf')
 
     def _pdf(self, rows):
-        from PyPDF2 import PdfReader, PdfWriter
+        try:
+            from PyPDF2 import PdfReader, PdfWriter
+            legacy_pdf = False
+        except ImportError:
+            from PyPDF2 import PdfFileReader as PdfReader, PdfFileWriter as PdfWriter
+            legacy_pdf = True
         from reportlab.pdfgen import canvas
         from reportlab.lib.utils import simpleSplit
         buf = io.BytesIO()
@@ -125,8 +130,22 @@ class Form2307(models.TransientModel):
             for j,(x,w) in enumerate([(272,92),(364,94),(458,94),(552,92),(644,110)],2):
                 put(x,total,w,15,sum(r[j] for r in rows[section]) and format(sum(r[j] for r in rows[section]),',.2f') or '0.00',8)
         c.save(); buf.seek(0)
-        reader=PdfReader(self._template()); reader.pages[0].merge_page(PdfReader(buf).pages[0])
-        writer=PdfWriter(); writer.add_page(reader.pages[0]); writer.add_page(reader.pages[1]); out=io.BytesIO(); writer.write(out)
+        out = io.BytesIO()
+        with open(self._template(), "rb") as template:
+            reader = PdfReader(template)
+            overlay = PdfReader(buf)
+            writer = PdfWriter()
+            if legacy_pdf:
+                page = reader.getPage(0)
+                page.mergePage(overlay.getPage(0))
+                writer.addPage(page)
+                writer.addPage(reader.getPage(1))
+            else:
+                page = reader.pages[0]
+                page.merge_page(overlay.pages[0])
+                writer.add_page(page)
+                writer.add_page(reader.pages[1])
+            writer.write(out)
         return out.getvalue()
 
     def _excel(self, rows):
