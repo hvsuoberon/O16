@@ -6,17 +6,17 @@
             <field name="arch" type="xml">
                 <form string="Form 2307">
                     <group>
-                        <group>
-                            <field name="disbursement_id"/>
-                        </group>
-                        <group>
-                            <field name="report_data" invisible="1"/>
-    						<field name="file_name" string="Download" colspan="4" filename="report_data" attrs="{'invisible': [('report_data', '=', False)]}"/>
-                        </group>
+                        <field name="disbursement_id"/>
+                        <field name="date_from"/><field name="date_to"/>
                     </group>
-	                <footer>
-                        <button name="print_report" string="Generate &amp; Download" type="object" class="oe_highlight" /> or
-                        <button string="Cancel" class="oe_link" special="cancel"/>
+                    <group>
+                        <group string="Payee"><field name="payee_name"/><field name="payee_tin"/><field name="payee_address"/><field name="payee_zip"/><field name="foreign_address"/></group>
+                        <group string="Payor"><field name="payor_name"/><field name="payor_tin"/><field name="payor_address"/><field name="payor_zip"/></group>
+                    </group>
+                    <footer>
+                        <button name="print_report" string="Download Excel" type="object" class="oe_highlight"/>
+                        <button name="print_pdf" string="Download PDF" type="object" class="oe_highlight"/>
+                        <button string="Close" special="cancel"/>
                     </footer>
                 </form>
             </field>

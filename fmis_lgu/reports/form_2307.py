@@ -1,431 +1,175 @@
-import time
-import xlsxwriter
 import base64
-from io import StringIO
-from datetime import datetime, timedelta
-from odoo.osv import expression
+import calendar
+import io
+import os
+import re
+from datetime import date
 
 from odoo import api, fields, models, _
-from odoo.exceptions import UserError, ValidationError
-from xlsxwriter.utility import xl_col_to_name
+from odoo.exceptions import UserError
+from odoo.tools.misc import xlsxwriter
 
 
-class AgentSOA(models.TransientModel):
+class Form2307(models.TransientModel):
     _name = 'fmis.form.2307'
-    _description = 'Form 2307'
+    _description = 'BIR Form 2307'
 
-    disbursement_id = fields.Many2one('fmis.disbursement', string="Disbursement")
-    report_data = fields.Char('Name', readonly=True, track_visibility='onchange')
-    file_name = fields.Binary('Report', readonly=True)
+    disbursement_id = fields.Many2one('fmis.disbursement', required=True)
+    date_from = fields.Date(required=True)
+    date_to = fields.Date(required=True)
+    payee_name = fields.Char(required=True)
+    payee_tin = fields.Char(required=True)
+    payee_address = fields.Char(required=True)
+    payee_zip = fields.Char()
+    foreign_address = fields.Char()
+    payor_name = fields.Char(required=True)
+    payor_tin = fields.Char(required=True)
+    payor_address = fields.Char(required=True)
+    payor_zip = fields.Char()
+    report_data = fields.Char(readonly=True)
+    file_name = fields.Binary(readonly=True)
+
+    @api.onchange('disbursement_id')
+    def _onchange_disbursement(self):
+        d = self.disbursement_id
+        if not d:
+            return
+        day = d.date or fields.Date.context_today(self)
+        month = ((day.month - 1) // 3) * 3 + 1
+        self.date_from = date(day.year, month, 1)
+        self.date_to = date(day.year, month + 2, calendar.monthrange(day.year, month + 2)[1])
+        self.payee_name = d.payee
+        self.payee_tin = self.payee_address = self.payee_zip = self.foreign_address = False
+        p = d.bank_id.partner_id
+        if p and (p.name or '').strip().casefold() == (d.payee or '').strip().casefold():
+            self.payee_tin = p.vat
+            self.payee_address = self._address(p)
+            self.payee_zip = p.zip
+        c = d.advice_id.company_id or self.env.company
+        self.payor_name = c.name
+        self.payor_tin = c.vat
+        self.payor_address = self._address(c.partner_id)
+        self.payor_zip = c.zip
+
+    @staticmethod
+    def _address(p):
+        return ', '.join(filter(None, [p.street, p.street2, p.city, p.state_id.name, p.country_id.name]))
+
+    def _values(self):
+        self.ensure_one()
+        d = self.disbursement_id
+        d.check_access_rights('read')
+        d.check_access_rule('read')
+        if not d.date or not self.date_from <= d.date <= self.date_to or self.date_from > self.date_to:
+            raise UserError(_('The transaction date must be within the reporting period.'))
+        if (self.date_from.year, (self.date_from.month-1)//3) != (self.date_to.year, (self.date_to.month-1)//3):
+            raise UserError(_('Select a period within one calendar quarter.'))
+        if d.state == 'draft':
+            raise UserError(_('Confirm the disbursement before generating Form 2307.'))
+        for tin in (self.payee_tin, self.payor_tin):
+            if len(re.sub(r'\D', '', tin or '')) not in (9, 12, 13):
+                raise UserError(_('Enter a valid 9, 12 or 13 digit TIN.'))
+        rows = {'A': [], 'B': []}
+        seen = set()
+        for atc, tax in [(d.atc_1, d.atc_1_amt), (d.atc_2, d.atc_2_amt)]:
+            if not atc:
+                continue
+            code = (atc.name or '').strip().upper()
+            if code in seen or atc.category == 'view' or not code.startswith(('WI','WC','WB','WV')):
+                raise UserError(_('Invalid or duplicate ATC: %s') % code)
+            seen.add(code)
+            amounts = [0.0] * 3
+            amounts[(d.date.month-1)%3] = round(d.base_amount, 2)
+            rows['A' if code.startswith(('WI','WC')) else 'B'].append([atc.description or code, code, *amounts, sum(amounts), round(tax,2)])
+        if not seen:
+            raise UserError(_('No withholding ATC is configured.'))
+        return rows
+
+    def _template(self):
+        return os.path.join(os.path.dirname(os.path.dirname(__file__)), 'assets', 'form_2307.pdf')
+
+    def _pdf(self, rows):
+        from PyPDF2 import PdfReader, PdfWriter
+        from reportlab.pdfgen import canvas
+        from reportlab.lib.utils import simpleSplit
+        buf = io.BytesIO()
+        c = canvas.Canvas(buf, pagesize=(612,936))
+        # Coordinates measured on the supplied form, scaled from its page preview.
+        def put(x,y,w,h,value,size=9):
+            value = str(value or '')
+            x,y,w,h = x*612/768,y*936/1024,w*612/768,h*936/1024
+            while size > 5 and c.stringWidth(value,'Helvetica',size)>w-3:
+                size -= .5
+            if c.stringWidth(value,'Helvetica',size)>w-3:
+                raise UserError(_('Text too long for Form 2307: %s') % value)
+            c.setFont('Helvetica',size)
+            c.drawString(x+2,936-y-h/2-size/3,value)
+        def digits(x,y,w,h,value,groups):
+            s=re.sub(r'\D','',value or '')
+            pos=0
+            for start,width,count in groups:
+                for i in range(count):
+                    if pos<len(s):
+                        put(start+i*width/count,y,width/count,h,s[pos],8)
+                    pos+=1
+        for x,day in [(184,self.date_from),(501,self.date_to)]:
+            digits(x,117,135,18,day.strftime('%m%d%Y'),[(x,135,8)])
+        for y,tin in [(153,self.payee_tin),(285,self.payor_tin)]:
+            digits(255,y,293,18,tin,[(255,50,3),(322,50,3),(388,50,3),(454,94,4)])
+        for x,y,w,h,v in [(34,184,714,18,self.payee_name),(34,217,643,18,self.payee_address),(684,217,64,18,self.payee_zip),(34,249,714,18,self.foreign_address),(34,316,714,18,self.payor_name),(34,349,643,18,self.payor_address),(684,349,64,18,self.payor_zip)]:
+            put(x,y,w,h,v)
+        for section,start,total in [('A',415,571),('B',609,766)]:
+            for i,row in enumerate(rows[section]):
+                for j,(x,w) in enumerate([(14,203),(217,55),(272,92),(364,94),(458,94),(552,92),(644,110)]):
+                    put(x,start+i*15.7,w,15.7,row[j] if j<2 else format(row[j],',.2f'),8)
+            for j,(x,w) in enumerate([(272,92),(364,94),(458,94),(552,92),(644,110)],2):
+                put(x,total,w,15,sum(r[j] for r in rows[section]) and format(sum(r[j] for r in rows[section]),',.2f') or '0.00',8)
+        c.save(); buf.seek(0)
+        reader=PdfReader(self._template()); reader.pages[0].merge_page(PdfReader(buf).pages[0])
+        writer=PdfWriter(); writer.add_page(reader.pages[0]); writer.add_page(reader.pages[1]); out=io.BytesIO(); writer.write(out)
+        return out.getvalue()
+
+    def _excel(self, rows):
+        out=io.BytesIO(); wb=xlsxwriter.Workbook(out, {'in_memory':True,'strings_to_formulas':False,'strings_to_urls':False})
+        ws=wb.add_worksheet('Form 2307'); ws.set_paper(5); ws.set_portrait(); ws.fit_to_pages(1,1); ws.hide_gridlines(2)
+        ws.set_margins(.2,.2,.2,.2); ws.set_column('A:A',36); ws.set_column('B:B',10); ws.set_column('C:G',16)
+        head=wb.add_format({'bold':True,'align':'center','valign':'vcenter','text_wrap':True,'border':1,'bg_color':'#D9D9D9','font_size':10})
+        cell=wb.add_format({'border':1,'text_wrap':True,'valign':'vcenter','font_size':10}); num=wb.add_format({'border':1,'num_format':'#,##0.00','font_size':10})
+        def band(r,s): ws.merge_range(r,0,r,6,s,head)
+        band(0,'Republic of the Philippines • Department of Finance • Bureau of Internal Revenue'); ws.set_row(0,28)
+        band(1,'BIR Form 2307 | January 2018 (ENCS)'); band(2,'Certificate of Creditable Tax Withheld at Source'); ws.set_row(2,25)
+        band(3,'1  For the Period: '+self.date_from.strftime('%m/%d/%Y')+' to '+self.date_to.strftime('%m/%d/%Y'))
+        band(4,'Part I – Payee Information')
+        for r,label,value in [(5,'2 TIN',self.payee_tin),(6,'3 Payee Name',self.payee_name),(7,'4 Registered Address',self.payee_address),(8,'4A ZIP Code',self.payee_zip),(9,'5 Foreign Address',self.foreign_address),(11,'6 TIN',self.payor_tin),(12,'7 Payor Name',self.payor_name),(13,'8 Registered Address',self.payor_address),(14,'8A ZIP Code',self.payor_zip)]:
+            ws.write(r,0,label,cell); ws.merge_range(r,1,r,6,value or '',cell); ws.set_row(r,24)
+        band(10,'Part II – Payor Information'); band(15,'Part III – Details of Monthly Income Payments and Taxes Withheld')
+        ws.write_row(16,0,['Income Payments Subject to Expanded Withholding Tax','ATC','1st Month of Quarter','2nd Month of Quarter','3rd Month of Quarter','Total','Tax Withheld for Quarter'],head); ws.set_row(16,42)
+        for section,start in [('A',17),('B',29)]:
+            if section=='B': band(28,'Money Payments Subject to Withholding of Business Tax (Government & Private)')
+            for i in range(10):
+                r=start+i; ws.set_row(r,22)
+                for j in range(7): ws.write_blank(r,j,None,cell if j<2 else num)
+                if i<len(rows[section]):
+                    row=rows[section][i]; ws.write_row(r,0,row[:2],cell); ws.write_row(r,2,row[2:5],num); ws.write_formula(r,5,'=SUM(C%d:E%d)'%(r+1,r+1),num,row[5]); ws.write_number(r,6,row[6],num)
+            r=start+10; ws.merge_range(r,0,r,1,'Total',head)
+            for j,col in enumerate('CDEFG',2): ws.write_formula(r,j,'=SUM(%s%d:%s%d)'%(col,start+1,col,r),num,sum(v[j] for v in rows[section]))
+        ws.merge_range(40,0,40,6,'We declare under the penalties of perjury that this certificate has been made in good faith, verified by us, and to the best of our knowledge and belief, is true and correct, pursuant to the provisions of the National Internal Revenue Code, as amended, and the regulations issued under authority thereof. Further, we give our consent to the processing of our information as contemplated under the Data Privacy Act of 2012 (R.A. No. 10173) for legitimate and lawful purposes.',cell); ws.set_row(40,65)
+        for r,role in [(41,'Payor'),(45,'Payee')]:
+            ws.merge_range(r,0,r,6,'',cell); ws.set_row(r,30); band(r+1,'Signature over Printed Name of '+role+'/Authorized Representative/Tax Agent (Title/Designation and TIN)'); ws.set_row(r+1,28); band(r+2,'Tax Agent Accreditation No. / Attorney’s Roll No.     |     Date of Issue     |     Date of Expiry')
+        band(44,'CONFORME'); band(48,'BIR Data Privacy: www.bir.gov.ph'); ws.print_area(0,0,48,6)
+        wb.close(); return out.getvalue()
+
+    def _download(self, extension):
+        rows=self._values()
+        try:
+            data=self._pdf(rows) if extension=='pdf' else self._excel(rows)
+        except ImportError as exc:
+            raise UserError(_('Missing report dependency: %s') % exc)
+        self.write({'file_name':base64.b64encode(data),'report_data':'BIR 2307 - %s.%s'%(self.disbursement_id.name or self.disbursement_id.id,extension)})
+        return {'type':'ir.actions.act_url','url':'/web/content?model=fmis.form.2307&id=%s&field=file_name&filename_field=report_data&download=true'%self.id,'target':'self'}
 
     def print_report(self):
-        # Initiate the file class
-        file = StringIO()
-        output_filename = 'Form 2307 ' + self.disbursement_id.name  + '.xlsx'
-        wb = xlsxwriter.Workbook('/tmp/' + output_filename)
+        return self._download('xlsx')
 
-        frmt = self.ws_format(wb)
-
-        ws_s = wb.add_worksheet('Page 1')
-        self.ws_2307(wb, frmt, ws_s)
-
-        # Closing the Excel Workbook
-        wb.close()
-
-        file = open('/tmp/' + output_filename, "rb")
-        file_data = file.read()
-        out = base64.encodebytes(file_data)
-
-        self.write({'file_name': out,
-                    'report_data': output_filename,
-                    })
-        return {
-            'context': self.env.context,
-            'name': 'Agent SOA',
-            'view_type': 'form',
-            'view_mode': 'form',
-            'res_model': 'fmis.form.2307',
-            'res_id': self.id,
-            'type': 'ir.actions.act_window',
-            'target': 'new',
-        }
-
-    def ws_2307(self, wb, frmt, ws):
-        # Get data first before creating worksheet
-
-        ws.set_paper(1)  # Letter paper
-        ws.set_portrait()
-
-        # ws.freeze_panes('A8')
-        ws.fit_to_pages(1, 0)
-
-        # ws.repeat_rows(5,6)
-
-        # ws.set_footer(
-        #     '&LPage &P of &N' + '&CFilename: &F' + '&RTimestamp: &D &T')
-
-        # Set Column Width
-        ws.set_column('A:AN', 3)
-        ws.set_row(0, 10)
-
-        ws.merge_range(1, 0, 1, 39, 'Republic of the Philippines')
-        ws.merge_range(2, 0, 2, 39, 'Department of Finance')
-        ws.merge_range(3, 0, 3, 39, 'Bureau of Internal Revenue')
-        # ws.insert_image('B10', 'assets/bir_logo.png', {'x_offset': 15, 'y_offset': 10})
-
-        row = 4
-        ws.merge_range(row, 11, row + 4, 27, 'Certificate of Creditable Tax Withheld at Source')
-        row += 5
-        ws.write(row, 0, 'Fill in all applicable spaces. Mark all appropriate boxes with an "X".')
-        row += 1
-        ws.set_row(row, 5)
-        ws.set_row(row + 1, 15)
-        ws.merge_range(row, 0,  row + 2, 0, '1')
-        ws.merge_range(row, 1, row + 2, 4, 'For the Period')
-        # address = self.env.company.street
-        # if self.env.company.street2:
-        #     address += ', ' +self.env.company.street2
-        # if self.env.company.city:
-        #     address += ', ' +self.env.company.city
-        # if self.env.company.country_id:
-        #     address += ', ' +self.env.company.country_id.name
-        #
-        # ws.write(0, 0, self.env.company.name, frmt['header_format'])
-        # ws.write(1, 0, address, frmt['sub_header_format'])
-        #
-        # excel_row = 4
-        # ws.write(excel_row, 0, "Client's Name", frmt['content_left_format_nb'])
-        # ws.merge_range(excel_row, 1, excel_row, 2, firstln['customer'], frmt['content_left_format_bb'])
-        #
-        # ws.write(excel_row, 6, "Purchase Agreement Number", frmt['content_right_format_nb'])
-        # ws.write(excel_row, 7, firstln['pa_no'], frmt['content_left_format_bb'])
-        #
-        # excel_row += 1
-        # ws.write(excel_row, 0, "Agent's Name", frmt['content_left_format_nb'])
-        # ws.merge_range(excel_row, 1, excel_row, 2,  firstln['agent'], frmt['content_left_format_bb'])
-        #
-        # ws.write(excel_row, 6, "Document Date", frmt['content_right_format_nb'])
-        # ws.write(excel_row, 7, firstln['date'].strftime('%B %d, %Y'), frmt['content_left_format_bb'])
-        #
-        # excel_row += 1
-        # ws.write(excel_row, 0, "Document Date", frmt['content_left_format_nb'])
-        # ws.merge_range(excel_row, 1, excel_row, 2,  self.as_of.strftime('%B %d, %Y'), frmt['content_left_format_bb'])
-        #
-        # excel_row += 2
-        # ws.merge_range(excel_row, 0, excel_row, 7, 'AGENT COMMISSION LEDGER PER CLIENT',frmt['header_format_c'])
-        # excel_row += 1
-        # ws.merge_range(excel_row, 0, excel_row, 2, 'CLIENT PAYMENT', frmt['content_header_format_lb'])
-        # ws.merge_range(excel_row, 3, excel_row, 7, 'AGENT COMMISSION PAYMENT DETAIL', frmt['content_header_format'])
-        # excel_row += 1
-        # ws.write(excel_row, 0, 'RECEIPT NUMBER', frmt['content_header_format_lb'])
-        # ws.write(excel_row, 1, 'RECEIPT DATE', frmt['content_header_format_lb'])
-        # ws.write(excel_row, 2, 'AMOUNT PAID', frmt['content_header_format_lb'])
-        # ws.write(excel_row, 3, 'NET COMMISSION PAID', frmt['content_header_format'])
-        # ws.write(excel_row, 4, 'SM PAID NUMBER', frmt['content_header_format'])
-        # ws.write(excel_row, 5, 'NCV NUMBER', frmt['content_header_format'])
-        # ws.write(excel_row, 6, 'DATE OF PAYMENT', frmt['content_header_format'])
-        # ws.write(excel_row, 7, 'NCV STATUS', frmt['content_header_format'])
-        # excel_row += 1
-        # for dta in dtas:
-        #     if len(dtas[dta]) == 1:
-        #         rec = dtas[dta][0]
-        #         ws.write(excel_row, 0, rec['or_number'], frmt['content_center_format'])
-        #         ws.write(excel_row, 1, rec['or_date'], frmt['date_center_format'])
-        #         ws.write(excel_row, 2, rec['pay_amount'], frmt['content_right_format'])
-        #         ws.write(excel_row, 3, rec['net_comm'], frmt['content_right_format'])
-        #         ws.write(excel_row, 4, rec['desc'], frmt['content_center_format'])
-        #         ws.write(excel_row, 5, rec['name'], frmt['content_left_format'])
-        #         ws.write(excel_row, 6, rec['release_date'], frmt['date_center_format'])
-        #         ws.write(excel_row, 7, rec['state'], frmt['date_center_format'])
-        #         excel_row += 1
-        #     else:
-        #         chk_print = 1
-        #         mrg_row = len(dtas[dta]) - 1
-        #         for rec in dtas[dta]:
-        #             ws.write(excel_row, 0, rec['or_number'], frmt['content_center_format'])
-        #             ws.write(excel_row, 1, rec['or_date'], frmt['date_center_format'])
-        #             ws.write(excel_row, 2, rec['pay_amount'], frmt['content_right_format'])
-        #
-        #             if chk_print == 1:
-        #                 ws.merge_range(excel_row, 3, excel_row + mrg_row, 3, rec['net_comm'], frmt['content_right_format'])
-        #                 ws.merge_range(excel_row, 4, excel_row + mrg_row, 4, rec['desc'], frmt['content_center_format'])
-        #                 ws.merge_range(excel_row, 5, excel_row + mrg_row, 5, rec['name'], frmt['content_left_format'])
-        #                 ws.merge_range(excel_row, 6, excel_row + mrg_row, 6, rec['release_date'], frmt['date_center_format'])
-        #                 ws.merge_range(excel_row, 7, excel_row + mrg_row, 7, rec['state'], frmt['content_center_format'])
-        #
-        #             chk_print += 1
-        #             excel_row += 1
-        #
-        # excel_row += 4
-        # ws.write(excel_row, 0, 'Prepared By', frmt['content_left_format_nb'])
-        # ws.write(excel_row, 5, 'Noted By', frmt['content_left_format_nb'])
-        #
-        # excel_row += 2
-        # ws.merge_range(excel_row, 0, excel_row, 2, '', frmt['content_left_format_bb'])
-        # ws.merge_range(excel_row, 5, excel_row, 7, '', frmt['content_left_format_bb'])
-        # excel_row += 1
-        # ws.merge_range(excel_row, 0, excel_row, 2, 'Marketing Clerk-Finance', frmt['content_left_format_nb'])
-        # ws.merge_range(excel_row, 5, excel_row, 7, 'Sales & Marketing Supervisor', frmt['content_left_format_nb'])
-
-
-    def ws_format(self, wb):
-        wb = wb
-
-        # Set Font name
-        font_name = 'Arial'
-        frmt = {}
-        # Header Format
-        header_format = wb.add_format({
-            'align': 'left',
-            'bold': True,
-        })
-        header_format.set_align('left')
-        header_format.set_font_name(font_name)
-        header_format.set_font_size(11)
-
-        header_format_c = wb.add_format({
-            'align': 'center',
-            'bold': True,
-        })
-        header_format_c.set_font_name(font_name)
-        header_format_c.set_font_size(11)
-
-        # Sub header format
-        sub_header_format = wb.add_format({'bold': True})
-        sub_header_format.set_align('left')
-        sub_header_format.set_font_name(font_name)
-        sub_header_format.set_font_size(10)
-
-        # Other Info sub header format
-        other_sub_header_format = wb.add_format()
-        other_sub_header_format.set_align('left')
-        other_sub_header_format.set_font_name(font_name)
-        other_sub_header_format.set_font_size(10)
-
-        # Content Formats
-        merged_header_format = wb.add_format({'bold': True})
-        content_header_format_yellow = wb.add_format({'bold': True})
-        merged_header_format.set_align('center')
-        merged_header_format.set_font_name(font_name)
-        merged_header_format.set_font_size(10)
-        merged_header_format.set_bg_color('#3498db')
-        merged_header_format.set_border()
-
-        content_header_format = wb.add_format({'bold': True})
-        content_header_format.set_align('center')
-        content_header_format.set_align('vcenter')
-        content_header_format.set_font_name(font_name)
-        content_header_format.set_font_size(10)
-        content_header_format.set_font_color('white')
-        content_header_format.set_border()
-        content_header_format.set_bg_color('#0f3266')
-        content_header_format.set_text_wrap()
-        # content_header_format_yellow.set_bg_color('yellow')
-
-        content_header_format_lb = wb.add_format({'bold': True})
-        content_header_format_lb.set_align('center')
-        content_header_format_lb.set_align('vcenter')
-        content_header_format_lb.set_font_name(font_name)
-        content_header_format_lb.set_font_size(10)
-        content_header_format_lb.set_font_color('white')
-        content_header_format_lb.set_border()
-        content_header_format_lb.set_bg_color('#1e90ff')
-        content_header_format_lb.set_text_wrap()
-
-
-        content_header_number_format = wb.add_format({'bold': True, 'num_format': '#,##0.00_);[Red](#,##0.00);-  ;@'})
-        content_header_number_format.set_align('right')
-        content_header_number_format.set_align('vcenter')
-        content_header_number_format.set_font_name(font_name)
-        content_header_number_format.set_font_size(10)
-        content_header_number_format.set_font_color('white')
-        content_header_number_format.set_border()
-        content_header_number_format.set_text_wrap()
-        content_header_number_format.set_bg_color('#0f3266')
-
-        content_left_format = wb.add_format()
-        content_left_format.set_align('left')
-        content_left_format.set_align('vcenter')
-        content_left_format.set_font_name(font_name)
-        content_left_format.set_font_size(10)
-        content_left_format.set_border()
-
-        content_left_format_bb = wb.add_format()
-        content_left_format_bb.set_align('left')
-        content_left_format_bb.set_align('vcenter')
-        content_left_format_bb.set_font_name(font_name)
-        content_left_format_bb.set_font_size(10)
-        content_left_format_bb.set_bottom()
-
-        content_left_format_red = wb.add_format()
-        content_left_format_red.set_align('left')
-        content_left_format_red.set_align('vcenter')
-        content_left_format_red.set_font_name(font_name)
-        content_left_format_red.set_font_size(10)
-        content_left_format_red.set_bg_color('red')
-        content_left_format_red.set_border()
-
-        content_right_format = wb.add_format(
-            {'num_format': '#,##0.00_);[Red](#,##0.00);-  ;@'}
-        )
-        content_right_format.set_align('right')
-        content_right_format.set_font_name(font_name)
-        content_right_format.set_align('vcenter')
-        content_right_format.set_font_size(10)
-        content_right_format.set_border()
-
-        content_right_format_nb = wb.add_format(
-            {'num_format': '#,##0.00_);[Red](#,##0.00);-  ;@'}
-        )
-        content_right_format_nb.set_align('right')
-        content_right_format_nb.set_font_name(font_name)
-        content_right_format_nb.set_align('vcenter')
-        content_right_format_nb.set_font_size(10)
-
-
-        content_right_format_gray = wb.add_format(
-            {'num_format': '#,##0.00_);[Red](#,##0.00);-  ;@'}
-        )
-        content_right_format_gray.set_align('right')
-        content_right_format_gray.set_font_name(font_name)
-        content_right_format_gray.set_align('vcenter')
-        content_right_format_gray.set_font_size(10)
-        content_right_format_gray.set_border()
-        content_right_format_gray.set_bg_color('gray')
-
-        content_right_denim_format = wb.add_format(
-            {'num_format': '#,##0.00_);[Red](#,##0.00);-  ;@'}
-        )
-        content_right_denim_format.set_align('right')
-        content_right_denim_format.set_font_name(font_name)
-        content_right_denim_format.set_font_size(10)
-        content_right_denim_format.set_border()
-        content_right_denim_format.set_bg_color('#6F8FAF')
-
-        content_center_format = wb.add_format()
-        content_center_format.set_align('center')
-        content_center_format.set_align('vcenter')
-        content_center_format.set_font_name(font_name)
-        content_center_format.set_text_wrap()
-        content_center_format.set_font_size(10)
-        content_center_format.set_border()
-
-        # Footer Format
-        footer_format = wb.add_format({'bold': True})
-        footer_format.set_align('center')
-        footer_format.set_font_name(font_name)
-        footer_format.set_font_size(11)
-        footer_format.set_bg_color('#4FC3F7')
-        footer_format.set_border()
-
-        number_footer_format = wb.add_format(
-            {'bold': True, 'num_format': '#,##0.00_);[Red](#,##0.00);-  ;@'}
-        )
-
-        time_format = wb.add_format(
-            {'num_format': 'hh:mm:ss'}
-        )
-        time_format.set_align('left')
-        time_format.set_font_name(font_name)
-        time_format.set_font_size(10)
-        time_format.set_border()
-
-        date_format = wb.add_format(
-            {'num_format': 'MM/DD/YYYY'}
-        )
-        date_format.set_align('left')
-        date_format.set_font_name(font_name)
-        date_format.set_font_size(10)
-        date_format.set_border()
-
-        date_center_format = wb.add_format(
-            {'num_format': 'MM/DD/YYYY'}
-        )
-        date_center_format.set_align('center')
-        date_center_format.set_align('vcenter')
-        date_center_format.set_font_name(font_name)
-        date_center_format.set_font_size(10)
-        date_center_format.set_border()
-
-        number_footer_format.set_align('right')
-        number_footer_format.set_font_name(font_name)
-        number_footer_format.set_font_size(10)
-        number_footer_format.set_bg_color('#CCFFCC')
-        number_footer_format.set_border()
-
-        content_left_format_nb = wb.add_format()
-        content_left_format_nb.set_align('left')
-        content_left_format_nb.set_align('vcenter')
-        content_left_format_nb.set_font_name(font_name)
-        content_left_format_nb.set_font_size(10)
-
-        content_right_format_lb = wb.add_format(
-            {'num_format': '#,##0.00_);[Red](#,##0.00);-  ;@'}
-        )
-        content_right_format_lb.set_align('right')
-        content_right_format_lb.set_font_name(font_name)
-        content_right_format_lb.set_align('vcenter')
-        content_right_format_lb.set_font_size(10)
-        content_right_format_lb.set_bg_color('#9fb6cd')
-        content_right_format_lb.set_border()
-
-        content_right_format_lr = wb.add_format(
-            {'num_format': '#,##0.00_);[Red](#,##0.00);-  ;@'}
-        )
-        content_right_format_lr.set_align('right')
-        content_right_format_lr.set_font_name(font_name)
-        content_right_format_lr.set_align('vcenter')
-        content_right_format_lr.set_font_size(10)
-        content_right_format_lr.set_bg_color('#fae29c')
-        content_right_format_lr.set_border()
-
-        content_right_format_lg = wb.add_format(
-            {'num_format': '#,##0.00_);[Red](#,##0.00);-  ;@'}
-        )
-        content_right_format_lg.set_align('right')
-        content_right_format_lg.set_font_name(font_name)
-        content_right_format_lg.set_align('vcenter')
-        content_right_format_lg.set_font_size(10)
-        content_right_format_lg.set_bg_color('#deb887')
-        content_right_format_lg.set_border()
-
-        content_header_bl2_format = wb.add_format({'bold': True})
-        content_header_bl2_format.set_align('left')
-        content_header_bl2_format.set_align('vcenter')
-        content_header_bl2_format.set_font_name(font_name)
-        content_header_bl2_format.set_font_size(10)
-        content_header_bl2_format.set_font_color('black')
-        content_header_bl2_format.set_border()
-        content_header_bl2_format.set_bg_color('#a7aed3')
-
-        frmt['number_footer_format'] = number_footer_format
-        frmt['date_format'] = date_format
-        frmt['footer_format'] = footer_format
-        frmt['date_center_format'] = date_center_format
-        frmt['content_left_format'] = content_left_format
-        frmt['content_right_format'] = content_right_format
-        frmt['content_right_denim_format'] = content_right_denim_format
-        frmt['content_center_format'] = content_center_format
-        # frmt['content_header_format_yellow'] = content_header_format_yellow
-        frmt['content_header_format'] = content_header_format
-        frmt['content_header_format_lb'] = content_header_format_lb
-        frmt['merged_header_format'] = merged_header_format
-        frmt['other_sub_header_format'] = other_sub_header_format
-        frmt['header_format'] = header_format
-        frmt['header_format_c'] = header_format_c
-        frmt['sub_header_format'] = sub_header_format
-        frmt['number_footer_format'] = number_footer_format
-        frmt['time_format'] = time_format
-        frmt['content_header_number_format'] = content_header_number_format
-        frmt['content_left_format_nb'] = content_left_format_nb
-        frmt['content_left_format_red'] = content_left_format_red
-        frmt['content_right_format_lb'] = content_right_format_lb
-        frmt['content_right_format_lr'] = content_right_format_lr
-        frmt['content_right_format_lg'] = content_right_format_lg
-        frmt['content_right_format_gray'] = content_right_format_gray
-        frmt['content_header_bl2_format'] = content_header_bl2_format
-        frmt['content_left_format_bb'] = content_left_format_bb
-        frmt['content_right_format_nb'] = content_right_format_nb
-
-
-        return frmt
+    def print_pdf(self):
+        return self._download('pdf')

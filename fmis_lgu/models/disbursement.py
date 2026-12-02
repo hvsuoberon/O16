@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import json
+from odoo.osv import expression
 # from lxml import etree
 import datetime
 from dateutil.relativedelta import relativedelta
@@ -291,6 +292,20 @@ class Disbursement(models.Model):
     def released(self):
 
         self.state = 'released'
+
+    def action_form_2307(self):
+        self.ensure_one()
+        action = self.env.ref('fmis_lgu.form_2307_form_view_action').read()[0]
+        wizard = self.env['fmis.form.2307'].new({'disbursement_id': self.id})
+        wizard._onchange_disbursement()
+        action['context'] = dict(self.env.context, **{
+            'default_' + name: wizard[name] for name in (
+                'date_from', 'date_to', 'payee_name', 'payee_tin', 'payee_address',
+                'payee_zip', 'foreign_address', 'payor_name', 'payor_tin',
+                'payor_address', 'payor_zip')
+        })
+        action['context']['default_disbursement_id'] = self.id
+        return action
 
     def add_to_aa(self):
         grps = set(self.mapped('bank_id'))

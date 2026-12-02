@@ -12,6 +12,7 @@
                         <button name="bir_forms" class="oe_highlight" states="check_print" string="For Cheque Printing" type="object"/>
                         <button name="cheque_release" class="oe_highlight" states="bir_forms" string="BIR Forms" type="object"/>
                         <button name="released" class="oe_highlight" states="cheque_release" string="Release" type="object"/>
+                        <button name="action_form_2307" string="BIR Form 2307" type="object" groups="fmis_lgu.fmis_accounting_user,fmis_lgu.fmis_accounting_manager" attrs="{'invisible': [('state', '=', 'draft')]}"/>
                     </header>
                     <sheet>
                         <div class="oe_title">
