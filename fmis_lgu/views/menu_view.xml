@@ -3,6 +3,7 @@
         <menuitem id="fmis_menu" name="FMI Systems" sequence="26">
             <menuitem id="menu_disbursement" name="Disbursements" sequence="10">
                 <menuitem id="fmis_disbursement_action_id" action="fmis_disbursement_action" sequence="20"/>
+                <menuitem id="fmis_form_2307_action_id" action="form_2307_form_view_action" sequence="20"/>
                 <menuitem id="fmis_tag_advice_action_id" name="Advice" sequence="100">
                     <menuitem id="fmis_disbursement_for_advice_action_id" action="fmis_disbursement_for_advice_action" name="Tag" sequence="20"/>
                     <menuitem id="fmis_disbursement_acctg_advice_action_id" action="fmis_disbursement_advice_action" name="Accountant's Advice" sequence="50"/>
@@ -33,6 +34,7 @@
             </menuitem>
             <menuitem id="menu_configurations" name="Configurations" sequence="100">
                 <menuitem id="menu_fmis_acctg_forms_action" action="fmis_accounting_form_type_action" sequence="1"/>
+                <menuitem id="fmis_atc_forms_action" action="fmis_atc_action" sequence="20"/>
                 <menuitem id="menu_fmis_banks_action" action="base.action_res_partner_bank_account_form" sequence="50"/>
                 <menuitem id="menu_fmis_default_value_action" action="fmis_accounting_default_value_action" sequence="100"/>
 

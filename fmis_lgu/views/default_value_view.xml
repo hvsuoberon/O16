@@ -18,8 +18,13 @@
                                 <field name="delivered_by"/>
                                 <field name="delivered_by_pos"/>
                             </group>
-                            <group>
-
+                            <group string="Check Disbursement">
+                                <field name="cd_certified_1"/>
+                                <field name="cd_certified_2"/>
+                                <field name="cd_certified_3"/>
+                                <field name="cd_approved_by"/>
+                                <field name="cd_prepared_by"/>
+                                <field name="cd_certified_correct"/>
                             </group>
                         </group>
 

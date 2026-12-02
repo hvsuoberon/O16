@@ -34,6 +34,10 @@
 	     <field name="category_id" ref="fmis_lgu.lgu_fmis_accounting_module_management"/>
 	     <field name="implied_ids" eval="[(4, ref('fmis_lgu.fmis_accounting_user'))]"/>
 	    </record>
+
+		<record id="fmis_disbursement_eu" model="res.groups">
+	     <field name="name">Disbursement Request User</field>
+	    </record>
 	</data>
 
 </odoo>

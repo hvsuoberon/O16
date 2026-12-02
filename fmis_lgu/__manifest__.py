@@ -24,6 +24,7 @@
     # always loaded
     'data': [
         'security/fmis_security.xml',
+        'reports/form_2307_view.xml',
         'views/accountable_forms_view.xml',
         'views/disbursement_view.xml',
         'views/collection_view.xml',
@@ -37,6 +38,7 @@
         'views/menu_view.xml',
         'reports/advice.xml',
         'reports/reports.xml',
+
     ],
     # only loaded in demonstration mode
     'demo': [

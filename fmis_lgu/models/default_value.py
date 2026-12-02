@@ -20,6 +20,14 @@ class AccountableForms(models.Model):
     delivered_by = fields.Char('Delivered By', tracking=True)
     delivered_by_pos = fields.Char('Delivered By Position', tracking=True)
 
+    #check disbursement
+    cd_certified_1 = fields.Char('Certified (1)', tracking=True)
+    cd_certified_2 = fields.Char('Certified (2)', tracking=True)
+    cd_certified_3 = fields.Char('Certified (3)', tracking=True)
+    cd_approved_by = fields.Char('Approved By', tracking=True)
+    cd_prepared_by = fields.Char('Prepared By', tracking=True)
+    cd_certified_correct = fields.Char('Certified Correct', tracking=True)
+
 
 
 

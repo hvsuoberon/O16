@@ -40,12 +40,27 @@
 <!--                                </group>-->
                                 <group>
                                     <group>
+                                        <field name="vat_registered" widget="boolean_toggle" attrs="{'readonly': [('state', '!=', 'draft')]}"/>
                                         <field name="amount" attrs="{'readonly': [('state', '!=', 'draft')]}"/>
+                                        <field name="base_amount" readonly="1"/>
+                                        <field name="vat_amount" readonly="1"/>
                                         <field name="amount_due" readonly="1"/>
                                     </group>
                                     <group>
-                                        <field name="tax_3" readonly="1"/>
-                                        <field name="tax_1" readonly="1"/>
+                                        <label for="atc_1_amt" string="ATC 1"/>
+                                        <div>
+                                            <field name="atc_1" class="oe_inline" context="{'show_atc_code': True}" domain="[('category','!=','view')]"  attrs="{'readonly': [('state', '!=', 'draft')]}"/>
+                                            <field name="atc_1_rate" class="oe_inline"/>%
+                                            <br/>
+                                            <field name="atc_1_amt" class="oe_inline"/>
+                                        </div>
+                                        <label for="atc_2_amt" string="ATC 2"/>
+                                        <div>
+                                            <field name="atc_2" class="oe_inline" context="{'show_atc_code': True}" domain="[('category','!=','view')]"  attrs="{'readonly': [('state', '!=', 'draft')]}"/>
+                                            <field name="atc_2_rate" class="oe_inline"/>%
+                                            <br/>
+                                            <field name="atc_2_amt" class="oe_inline"/>
+                                        </div>
                                     </group>
                                 </group>
                             </page>
@@ -236,5 +251,137 @@ if records:
                 </p>
             </field>
         </record>
+
+
+        <record model="ir.ui.view" id="fmis_atc_form_view">
+            <field name="name">fmis.atc.form</field>
+            <field name="model">fmis.atc</field>
+            <field name="arch" type="xml">
+                <form string="Alphanumeric Tax Code">
+                    <sheet>
+                        <div class="oe_title">
+                            <h1>
+                                <field name="complete_name" readonly="1"/>
+                            </h1>
+                        </div>
+                        <group>
+                            <group>
+                                <field name="name"/>
+                                <field name="description"/>
+                                <field name="parent_id"
+                                       domain="[('id', '!=', id)]"
+                                       options="{'no_create': True}"/>
+                            </group>
+                            <group>
+                                <field name="category"/>
+                                <field name="tax_rate"/>
+                            </group>
+                        </group>
+                    </sheet>
+                    <div class="oe_chatter">
+                        <field name="message_follower_ids"
+                               widget="mail_followers"
+                               groups="base.group_user"/>
+                        <field name="activity_ids"
+                               widget="mail_activity"/>
+                        <field name="message_ids"
+                               widget="mail_thread"/>
+                    </div>
+                </form>
+            </field>
+        </record>
+
+        <record model="ir.ui.view" id="fmis_atc_tree_view">
+            <field name="name">fmis.atc.tree</field>
+            <field name="model">fmis.atc</field>
+            <field name="arch" type="xml">
+                <tree string="Alphanumeric Tax Code"
+                      decoration-muted="category == 'view'">
+
+                    <field name="name"/>
+                    <field name="complete_name" string="Description"/>
+                    <field name="parent_id" optional="hide"/>
+                    <field name="category"/>
+                    <field name="tax_rate"/>
+
+                </tree>
+            </field>
+        </record>
+
+        <record model="ir.ui.view" id="fmis_atc_search_view">
+            <field name="name">fmis.atc.search</field>
+            <field name="model">fmis.atc</field>
+            <field name="arch" type="xml">
+                <search string="Search Alphanumeric Tax Code">
+
+                    <field name="name"
+                           string="Alphanumeric Tax Code"
+                           filter_domain="[
+                               '|', '|',
+                               ('name', 'ilike', self),
+                               ('description', 'ilike', self),
+                               ('complete_name', 'ilike', self)
+                           ]"/>
+
+                    <field name="description"/>
+                    <field name="complete_name"/>
+                    <field name="parent_id"/>
+                    <field name="category"/>
+
+                    <separator/>
+
+                    <filter name="filter_individual"
+                            string="Individual"
+                            domain="[('category', '=', 'individual')]"/>
+
+                    <filter name="filter_corporation"
+                            string="Corporation"
+                            domain="[('category', '=', 'corporation')]"/>
+
+                    <filter name="filter_view"
+                            string="View"
+                            domain="[('category', '=', 'view')]"/>
+
+                    <separator/>
+
+                    <filter name="filter_tax_codes"
+                            string="Tax Codes Only"
+                            domain="[('category', 'in',
+                                     ['individual', 'corporation'])]"/>
+
+                    <filter name="filter_root"
+                            string="Root Categories"
+                            domain="[('parent_id', '=', False)]"/>
+
+                    <group expand="0" string="Group By">
+
+                        <filter name="group_by_category"
+                                string="Category"
+                                context="{'group_by': 'category'}"/>
+
+                        <filter name="group_by_parent"
+                                string="Parent"
+                                context="{'group_by': 'parent_id'}"/>
+
+                        <filter name="group_by_tax_rate"
+                                string="Tax Rate"
+                                context="{'group_by': 'tax_rate'}"/>
+
+                    </group>
+
+                </search>
+            </field>
+        </record>
+
+        <record model="ir.actions.act_window" id="fmis_atc_action">
+            <field name="name">Alphanumeric Tax Code</field>
+            <field name="res_model">fmis.atc</field>
+            <field name="view_mode">tree,form</field>
+            <field name="help" type="html">
+                <p class="oe_view_nocontent_create">Create the first Alphanumeric Tax Code
+                </p>
+            </field>
+        </record>
+
     </data>
 </odoo>

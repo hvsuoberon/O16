@@ -61,3 +61,7 @@ access_fmis_disbursement_advice_accounting_user,fmis.disbursement.advice,model_f
 access_fmis_disbursement_advice_accounting_manager,fmis.disbursement.advice,model_fmis_disbursement_advice,fmis_lgu.fmis_accounting_manager,1,1,1,0
 access_fmis_disbursement_default_value_accounting_user,fmis.disbursement.default.value.user,model_fmis_accounting_default_value,fmis_lgu.fmis_accounting_user,1,1,1,0
 access_fmis_disbursement_default_value_accounting_manager,fmis.disbursement.default.value.manager,model_fmis_accounting_default_value,fmis_lgu.fmis_accounting_manager,1,1,1,0
+access_fmis_atc_accounting_user,fmis.atc,model_fmis_atc,fmis_lgu.fmis_accounting_user,1,1,1,0
+access_fmis_atc_accounting_manager,fmis.atc,model_fmis_atc,fmis_lgu.fmis_accounting_manager,1,1,1,0
+access_fmis_form_2307_accounting_user,fmis.form.2307,model_fmis_form_2307,fmis_lgu.fmis_accounting_user,1,1,1,1
+access_fmis_form_2307_accounting_manager,fmis.form.2307,model_fmis_form_2307,fmis_lgu.fmis_accounting_manager,1,1,1,1

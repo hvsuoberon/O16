@@ -1,0 +1,34 @@
+<odoo>
+    <data>
+        <record id="form_2307_form_view" model="ir.ui.view">
+            <field name="name">Form 2307</field>
+            <field name="model">fmis.form.2307</field>
+            <field name="arch" type="xml">
+                <form string="Form 2307">
+                    <group>
+                        <group>
+                            <field name="disbursement_id"/>
+                        </group>
+                        <group>
+                            <field name="report_data" invisible="1"/>
+    						<field name="file_name" string="Download" colspan="4" filename="report_data" attrs="{'invisible': [('report_data', '=', False)]}"/>
+                        </group>
+                    </group>
+	                <footer>
+                        <button name="print_report" string="Generate &amp; Download" type="object" class="oe_highlight" /> or
+                        <button string="Cancel" class="oe_link" special="cancel"/>
+                    </footer>
+                </form>
+            </field>
+        </record>
+
+        <record id="form_2307_form_view_action" model="ir.actions.act_window">
+            <field name="name">Form 2307</field>
+            <field name="type">ir.actions.act_window</field>
+            <field name="res_model">fmis.form.2307</field>
+            <field name="view_mode">form</field>
+            <field name="target">new</field>
+        </record>
+
+    </data>
+</odoo>
